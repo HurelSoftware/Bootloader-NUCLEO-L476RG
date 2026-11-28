@@ -1,5 +1,6 @@
 add_library(drv_common STATIC
     src/core_exceptions.c
+    src/drv_clk.c
     src/drv_crc.c
     src/drv_flash.c
     src/drv_pwm.c
