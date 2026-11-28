@@ -1,4 +1,6 @@
-/* Linker script pour STM32L476RG - Bootloader (32 Ko) */
+/* Linker script template for STM32L476RG - Application */
+
+#include "memory_map.h"
 
 ENTRY(Reset_Handler)
 
@@ -9,9 +11,9 @@ _Min_Stack_Size = 0x400;
 
 MEMORY
 {
-  FLASH (rx)      : ORIGIN = 0x08000000, LENGTH = 32K
-  RAM (xrw)       : ORIGIN = 0x20000000, LENGTH = 96K
-  SRAM2 (xrw)     : ORIGIN = 0x10000000, LENGTH = 32K
+  FLASH (rx)      : ORIGIN = FLASH_APP_START, LENGTH = FLASH_APP_SIZE
+  RAM (xrw)       : ORIGIN = SRAM1_BASE_ADDR, LENGTH = SRAM1_SIZE_BYTES
+  SRAM2 (xrw)     : ORIGIN = SRAM2_BASE_ADDR, LENGTH = SRAM2_SIZE_BYTES
 }
 
 SECTIONS
@@ -54,7 +56,7 @@ SECTIONS
 
   _sidata = LOADADDR(.data);
 
-  .data : 
+  .data :
   {
     . = ALIGN(4);
     _sdata = .;
@@ -86,13 +88,6 @@ SECTIONS
     . = . + _Min_Stack_Size;
     . = ALIGN(8);
   } >RAM
-
-  /DISCARD/ :
-  {
-    libc.a ( * )
-    libm.a ( * )
-    libgcc.a ( * )
-  }
 
   .ARM.attributes 0 : { *(.ARM.attributes) }
 }

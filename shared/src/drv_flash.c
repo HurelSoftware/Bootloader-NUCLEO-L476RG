@@ -1,0 +1,328 @@
+/**
+ * @file drv_flash.c
+ * @brief Bare-metal STM32L476RG internal Flash memory driver implementation
+ * @project Bootloader-NUCLEO-L476RG
+ *
+ * @author Morgan Hurel
+ * @copyright Copyright (c) 2026 Morgan Hurel
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+#include "drv_flash.h"
+
+#include <stddef.h>
+#include <string.h>
+
+#include "memory_map.h"
+#include "stm32l476xx.h"
+
+#define FLASH_KEY1              (0x45670123U)
+#define FLASH_KEY2              (0xCDEF89ABU)
+
+#define FLASH_BANK1_START_ADDR  (0x08000000U)
+#define FLASH_BANK1_END_ADDR    (0x0807FFFFU)
+#define FLASH_BANK2_START_ADDR  (0x08080000U)
+#define FLASH_BANK2_END_ADDR    (0x080FFFFFU)
+
+#define FLASH_SR_ALL_ERRORS     (FLASH_SR_OPERR  | FLASH_SR_PROGERR | FLASH_SR_WRPERR | \
+                                 FLASH_SR_PGAERR | FLASH_SR_SIZERR  | FLASH_SR_PGSERR | \
+                                 FLASH_SR_MISERR | FLASH_SR_FASTERR | FLASH_SR_RDERR  | \
+                                 FLASH_SR_OPTVERR)
+
+/**
+ * @brief Unlock the Flash control register (FLASH->CR) for erase and program operations.
+ */
+static inline void flash_unlock(void)
+{
+    while ((FLASH->SR & FLASH_SR_BSY) != 0U)
+    {
+        __NOP();
+    }
+
+    if ((FLASH->CR & FLASH_CR_LOCK) != 0U)
+    {
+        FLASH->KEYR = FLASH_KEY1;
+        FLASH->KEYR = FLASH_KEY2;
+    }
+}
+
+/**
+ * @brief Lock the Flash control register (FLASH->CR) after Flash access.
+ */
+static inline void flash_lock(void)
+{
+    FLASH->CR |= FLASH_CR_LOCK;
+}
+
+/**
+ * @brief Check whether a byte range lies completely within physical Flash bounds.
+ *
+ * @param[in] start_addr Start address of the Flash range.
+ * @param[in] length     Length of the range in bytes.
+ *
+ * @return uint8_t 1 if the range is valid, 0 otherwise.
+ */
+static inline uint8_t is_address_allowed(uint32_t start_addr, uint32_t length)
+{
+    uint8_t ret = 0U;
+
+    if ((length > 0U) &&
+        (start_addr >= FLASH_BANK1_START_ADDR) &&
+        (start_addr <= FLASH_BANK2_END_ADDR) &&
+        (length <= (FLASH_BANK2_END_ADDR - start_addr + 1U)))
+    {
+        ret = 1U;
+    }
+
+    return ret;
+}
+
+/**
+ * @brief Flush instruction and data caches after Flash modification when enabled.
+ */
+static inline void flash_flush_caches(void)
+{
+    uint32_t acr = FLASH->ACR;
+
+    /* Disable caches before resetting them (RM0351 requirement) */
+    FLASH->ACR &= ~(FLASH_ACR_ICEN | FLASH_ACR_DCEN);
+
+    /* Pulse reset bits */
+    FLASH->ACR |= (FLASH_ACR_ICRST | FLASH_ACR_DCRST);
+    FLASH->ACR &= ~(FLASH_ACR_ICRST | FLASH_ACR_DCRST);
+
+    /* Restore original cache enable state */
+    FLASH->ACR |= (acr & (FLASH_ACR_ICEN | FLASH_ACR_DCEN));
+}
+
+/**
+ * @brief Pack up to 8 source bytes into two 32-bit words with 0xFF padding.
+ *
+ * @param[in]  src       Pointer to the source byte buffer.
+ * @param[in]  remaining Number of bytes remaining in @p src.
+ * @param[out] words     Destination 2-word array representing one 64-bit double-word.
+ */
+static void flash_pack_words(const uint8_t *src, uint32_t remaining, uint32_t words[2])
+{
+    uint32_t chunk_len = (remaining >= 8U) ? 8U : remaining;
+
+    words[0] = 0xFFFFFFFFU;
+    words[1] = 0xFFFFFFFFU;
+    (void)memcpy(words, src, chunk_len);
+}
+
+/**
+ * @brief Erase a single 2 KB Flash page in the specified bank.
+ *
+ * @param[in] bank_bit Bank selection bit (0U for Bank 1, FLASH_CR_BKER for Bank 2).
+ * @param[in] page_num Page index within the selected bank (0 to 255).
+ *
+ * @return flash_if_status_t FLASH_IF_OK on success, FLASH_IF_ERR_ERASE on hardware error.
+ */
+static flash_if_status_t erase_single_page(uint32_t bank_bit, uint32_t page_num)
+{
+    flash_if_status_t ret = FLASH_IF_OK;
+
+    while ((FLASH->SR & FLASH_SR_BSY) != 0U)
+    {
+        __NOP();
+    }
+
+    FLASH->SR = FLASH_SR_ALL_ERRORS | FLASH_SR_EOP;
+
+    /* Configure PER, BKER (0 = Bank 1, FLASH_CR_BKER = Bank 2), and PNB[7:0] */
+    uint32_t cr = FLASH->CR;
+    cr &= ~(FLASH_CR_PG | FLASH_CR_MER1 | FLASH_CR_MER2 | FLASH_CR_BKER | FLASH_CR_PNB);
+    cr |= FLASH_CR_PER | bank_bit | ((page_num << FLASH_CR_PNB_Pos) & FLASH_CR_PNB);
+    FLASH->CR = cr;
+
+    /* Start page erase */
+    FLASH->CR |= FLASH_CR_STRT;
+
+    /* Wait for completion */
+    while ((FLASH->SR & FLASH_SR_BSY) != 0U)
+    {
+        __NOP();
+    }
+
+    /* Clear page-erase control bits */
+    FLASH->CR &= ~(FLASH_CR_PER | FLASH_CR_BKER | FLASH_CR_PNB);
+
+    if ((FLASH->SR & FLASH_SR_ALL_ERRORS) != 0U)
+    {
+        FLASH->SR = FLASH_SR_ALL_ERRORS;
+        ret = FLASH_IF_ERR_ERASE;
+    }
+    else
+    {
+        FLASH->SR = FLASH_SR_EOP;
+    }
+
+    return ret;
+}
+
+/**
+ * @brief Erase all 2 KB Flash pages covering the specified address range.
+ *
+ * @param[in] start_addr Start address of the range to erase (must be 2 KB page-aligned).
+ * @param[in] size_bytes Number of bytes to cover (must be > 0 and within Flash bounds).
+ *
+ * @return flash_if_status_t Operation status code.
+ * @retval FLASH_IF_OK        All covered pages were erased successfully.
+ * @retval FLASH_IF_ERR_ADDR  @p start_addr or @p size_bytes is invalid or unaligned.
+ * @retval FLASH_IF_ERR_ERASE Hardware error occurred while erasing a Flash page.
+ */
+flash_if_status_t flash_if_erase_range(uint32_t start_addr, uint32_t size_bytes)
+{
+    flash_if_status_t ret = FLASH_IF_OK;
+
+    if ((is_address_allowed(start_addr, size_bytes) == 0U) ||
+        ((start_addr % FLASH_PAGE_SIZE_BYTES) != 0U))
+    {
+        ret = FLASH_IF_ERR_ADDR;
+    }
+    else
+    {
+        uint32_t num_pages = (size_bytes + FLASH_PAGE_SIZE_BYTES - 1U) / FLASH_PAGE_SIZE_BYTES;
+        uint32_t current_addr = start_addr;
+
+        flash_unlock();
+
+        for (uint32_t i = 0U; i < num_pages; ++i)
+        {
+            uint32_t bank_bit;
+            uint32_t page_num;
+
+            if (current_addr <= FLASH_BANK1_END_ADDR)
+            {
+                bank_bit = 0U;
+                page_num = (current_addr - FLASH_BANK1_START_ADDR) / FLASH_PAGE_SIZE_BYTES;
+            }
+            else
+            {
+                bank_bit = FLASH_CR_BKER;
+                page_num = (current_addr - FLASH_BANK2_START_ADDR) / FLASH_PAGE_SIZE_BYTES;
+            }
+
+            if (erase_single_page(bank_bit, page_num) != FLASH_IF_OK)
+            {
+                ret = FLASH_IF_ERR_ERASE;
+                break;
+            }
+
+            current_addr += FLASH_PAGE_SIZE_BYTES;
+        }
+
+        flash_lock();
+        flash_flush_caches();
+    }
+
+    return ret;
+}
+
+/**
+ * @brief Program a byte buffer into Flash memory and verify the written contents.
+ *
+ * @note If @p length is not a multiple of 8 bytes, the final 64-bit double-word is
+ *       padded with 0xFF (erased Flash state). Because STM32L4 Flash computes ECC per
+ *       double-word, a partially padded double-word cannot be programmed again without
+ *       erasing the page first.
+ *
+ * @param[in] dest_addr Destination Flash start address (must be 8-byte aligned).
+ * @param[in] data      Pointer to the source byte buffer.
+ * @param[in] length    Number of bytes to program (must be > 0 and within Flash bounds).
+ *
+ * @return flash_if_status_t Operation status code.
+ * @retval FLASH_IF_OK         Buffer was programmed and verified successfully.
+ * @retval FLASH_IF_ERR_ADDR   @p data is NULL, or @p dest_addr / @p length is invalid or unaligned.
+ * @retval FLASH_IF_ERR_WRITE  Hardware error occurred during double-word programming.
+ * @retval FLASH_IF_ERR_VERIFY Post-write readback verification failed.
+ */
+flash_if_status_t flash_if_write(uint32_t dest_addr, const uint8_t *data, uint32_t length)
+{
+    flash_if_status_t ret = FLASH_IF_OK;
+
+    if ((data == NULL) ||
+        (is_address_allowed(dest_addr, length) == 0U) ||
+        ((dest_addr % 8U) != 0U))
+    {
+        ret = FLASH_IF_ERR_ADDR;
+    }
+    else
+    {
+        flash_unlock();
+
+        while ((FLASH->SR & FLASH_SR_BSY) != 0U)
+        {
+            __NOP();
+        }
+
+        FLASH->SR = FLASH_SR_ALL_ERRORS | FLASH_SR_EOP;
+
+        /* Enable standard 64-bit double-word programming */
+        FLASH->CR &= ~(FLASH_CR_PER | FLASH_CR_MER1 | FLASH_CR_MER2 | FLASH_CR_FSTPG);
+        FLASH->CR |= FLASH_CR_PG;
+
+        for (uint32_t offset = 0U; offset < length; offset += 8U)
+        {
+            uint32_t words[2] = {0u, 0U};
+            flash_pack_words(&data[offset], length - offset, words);
+
+            /* Program 64-bit double-word as two consecutive 32-bit word writes */
+            *(__IO uint32_t *)(uintptr_t)(dest_addr + offset) = words[0];
+            *(__IO uint32_t *)(uintptr_t)(dest_addr + offset + 4U) = words[1];
+            __DSB();
+
+            while ((FLASH->SR & FLASH_SR_BSY) != 0U)
+            {
+                __NOP();
+            }
+
+            if ((FLASH->SR & FLASH_SR_ALL_ERRORS) != 0U)
+            {
+                FLASH->SR = FLASH_SR_ALL_ERRORS;
+                ret = FLASH_IF_ERR_WRITE;
+                break;
+            }
+
+            FLASH->SR = FLASH_SR_EOP;
+        }
+
+        /* Disable programming mode, re-lock Flash, and invalidate caches */
+        FLASH->CR &= ~FLASH_CR_PG;
+        flash_lock();
+        flash_flush_caches();
+
+        if (ret == FLASH_IF_OK)
+        {
+            /* Post-write readback verification after cache flush */
+            for (uint32_t i = 0U; i < length; i += 8U)
+            {
+                uint32_t expected[2] = {0u, 0U};
+                flash_pack_words(&data[i], length - i, expected);
+
+                if ((*(__IO uint32_t *)(uintptr_t)(dest_addr + i) != expected[0]) ||
+                    (*(__IO uint32_t *)(uintptr_t)(dest_addr + i + 4U) != expected[1]))
+                {
+                    ret = FLASH_IF_ERR_VERIFY;
+                    break;
+                }
+            }
+        }
+    }
+
+    return ret;
+}

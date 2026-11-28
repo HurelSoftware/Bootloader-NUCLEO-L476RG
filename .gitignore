@@ -1,1 +1,30 @@
+# Build directories
 build/
+cmake-build-*/
+out/
+
+# CMake & language server cache
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+Makefile
+compile_commands.json
+.cache/
+
+# Compiled objects, dependencies, and firmware artifacts
+*.o
+*.obj
+*.d
+*.a
+*.elf
+*.bin
+*.hex
+*.srec
+*.map
+*.lst
+*.su
+
+# Editor swap/backup files
+*~
+*.swp
+*.swo

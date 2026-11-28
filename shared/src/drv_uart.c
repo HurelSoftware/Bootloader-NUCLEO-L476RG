@@ -1,0 +1,190 @@
+/**
+ * @file drv_uart.c
+ * @brief Bare-metal STM32L476RG UART driver for ST-Link VCP (USART2 on PA2/PA3)
+ * @project Bootloader-NUCLEO-L476RG
+ *
+ * @author Morgan Hurel
+ * @copyright Copyright (c) 2026 Morgan Hurel
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+#include "drv_uart.h"
+
+#include "stm32l476xx.h"
+
+#define UART_RX_RING_SIZE  512U
+#define UART_RX_RING_MASK  (UART_RX_RING_SIZE - 1U)
+
+static volatile uint8_t  g_rx_buffer[UART_RX_RING_SIZE];
+static volatile uint16_t g_rx_head = 0U; 
+static volatile uint16_t g_rx_tail = 0U;
+static volatile bool     g_rx_overflow = false;
+
+/**
+ * @brief Initialize GPIOA PA2/PA3 (AF7) and USART2 in 8N1 mode.
+ *
+ * @param[in] baudrate Target baud rate in bps (must be > 0).
+ */
+void drv_uart_init(uint32_t baudrate)
+{
+    if (baudrate > 0U)
+    {
+        RCC->AHB2ENR |= RCC_AHB2ENR_GPIOAEN;
+        RCC->APB1ENR1 |= RCC_APB1ENR1_USART2EN;
+        (void)RCC->APB1ENR1;
+
+        GPIOA->MODER &= ~(GPIO_MODER_MODE2_Msk | GPIO_MODER_MODE3_Msk);
+        GPIOA->MODER |= (2U << GPIO_MODER_MODE2_Pos) | (2U << GPIO_MODER_MODE3_Pos);
+        GPIOA->AFR[0] &= ~(GPIO_AFRL_AFSEL2_Msk | GPIO_AFRL_AFSEL3_Msk);
+        GPIOA->AFR[0] |= (7U << GPIO_AFRL_AFSEL2_Pos) | (7U << GPIO_AFRL_AFSEL3_Pos);
+
+        g_rx_head = 0U;
+        g_rx_tail = 0U;
+        g_rx_overflow = false;
+
+        USART2->BRR = (SystemCoreClock + (baudrate / 2U)) / baudrate;
+        USART2->CR1 = USART_CR1_TE | USART_CR1_RE | USART_CR1_RXNEIE | USART_CR1_UE;
+
+        NVIC_SetPriority(USART2_IRQn, 1U);
+        NVIC_ClearPendingIRQ(USART2_IRQn);
+        NVIC_EnableIRQ(USART2_IRQn);
+    }
+}
+
+/**
+ * @brief Enable the USART2 peripheral and its RX interrupt.
+ */
+void drv_uart_enable(void)
+{
+    USART2->CR1 |= USART_CR1_TE | USART_CR1_RE | USART_CR1_RXNEIE | USART_CR1_UE;
+    NVIC_EnableIRQ(USART2_IRQn);
+}
+
+/**
+ * @brief Wait for ongoing transmission to complete and disable USART2.
+ */
+void drv_uart_disable(void)
+{
+    if ((USART2->CR1 & USART_CR1_UE) != 0U)
+    {
+        while ((USART2->ISR & USART_ISR_TC) == 0U)
+        {
+            __NOP();
+        }
+    }
+
+    NVIC_DisableIRQ(USART2_IRQn);
+    NVIC_ClearPendingIRQ(USART2_IRQn);
+
+    USART2->CR1 = 0U;
+}
+
+/**
+ * @brief Transmit a byte buffer over USART2.
+ *
+ * @param[in] data Pointer to the transmit buffer.
+ * @param[in] len  Number of bytes to transmit.
+ */
+void drv_uart_write(const uint8_t *data, size_t len)
+{
+    if ((data != NULL) && (len > 0U))
+    {
+        for (size_t i = 0U; i < len; ++i)
+        {
+            while ((USART2->ISR & USART_ISR_TXE) == 0U)
+            {
+                __NOP();
+            }
+
+            USART2->TDR = data[i];
+        }
+
+    }
+}
+
+/**
+ * @brief Receive a byte buffer from the USART2 RX ring buffer with a cycle-based timeout.
+ *
+ * @param[out] data           Pointer to the destination receive buffer.
+ * @param[in]  len            Number of bytes to receive.
+ * @param[in]  timeout_cycles Maximum polling iterations per byte (0 = no timeout).
+ *
+ * @return bool true if all bytes were received, false on invalid arguments or timeout.
+ */
+bool drv_uart_read(uint8_t *data, size_t len, uint32_t timeout_cycles)
+{
+    bool ret = false;
+
+    if ((data != NULL) && (len > 0U))
+    {
+        ret = true;
+
+        for (size_t i = 0U; i < len; ++i)
+        {
+            uint32_t elapsed = 0U;
+
+            while (g_rx_head == g_rx_tail)
+            {
+                if ((timeout_cycles > 0U) && (++elapsed >= timeout_cycles))
+                {
+                    ret = false;
+                    break;
+                }
+            }
+
+            if (!ret)
+            {
+                break;
+            }
+
+            uint16_t tail = g_rx_tail;
+            data[i] = g_rx_buffer[tail];
+            g_rx_tail = (tail + 1U) & UART_RX_RING_MASK;
+        }
+    }
+
+    return ret;
+}
+
+/**
+ * @brief USART2 interrupt handler for RX ring-buffer reception and error clearing.
+ */
+void USART2_IRQHandler(void)
+{
+    uint32_t isr = USART2->ISR;
+
+    if ((isr & (USART_ISR_ORE | USART_ISR_FE | USART_ISR_NE)) != 0U)
+    {
+        USART2->ICR = USART_ICR_ORECF | USART_ICR_FECF | USART_ICR_NCF;
+    }
+
+    if ((isr & USART_ISR_RXNE) != 0U)
+    {
+        uint8_t data = (uint8_t)(USART2->RDR & 0xFFU);
+        uint16_t next_head = (g_rx_head + 1U) & UART_RX_RING_MASK;
+
+        if (next_head != g_rx_tail)
+        {
+            g_rx_buffer[g_rx_head] = data;
+            g_rx_head = next_head;
+        }
+        else
+        {
+            /* Ring buffer full: drop incoming byte and latch overflow flag */
+            g_rx_overflow = true;
+        }
+    }
+}

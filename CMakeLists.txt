@@ -3,6 +3,7 @@ project(stm32_bootloader C ASM)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 # Configuration des flags Cortex-M4 avec FPU Hard-Float
 add_compile_options(
@@ -16,40 +17,33 @@ add_compile_options(
     -Wextra
 )
 
-# Création de la cible ELF avec ses fichiers sources directs
-add_executable(${PROJECT_NAME}.elf
-    cmsis/device/src/system_stm32l4xx.c
-    cmsis/device/src/startup_stm32l476xx.s
-    src/main.c
+add_library(cmsis_headers INTERFACE)
+target_include_directories(cmsis_headers INTERFACE
+    ${CMAKE_CURRENT_SOURCE_DIR}/cmsis/core
+    ${CMAKE_CURRENT_SOURCE_DIR}/cmsis/device/include
 )
-
-# Définition de la cible matérielle ST
-target_compile_definitions(${PROJECT_NAME}.elf PRIVATE
+target_compile_definitions(cmsis_headers INTERFACE
     STM32L476xx
 )
 
-# Chemins d'inclusion CMSIS et en-têtes du projet
-target_include_directories(${PROJECT_NAME}.elf PRIVATE
-    cmsis/core
-    cmsis/device/include
-    include
-)
+function(add_preprocessed_linker_script TARGET_NAME TEMPLATE_PATH OUT_LD_VAR)
+    get_filename_component(_ld_name "${TEMPLATE_PATH}" NAME_WE)
+    set(_generated_ld "${CMAKE_CURRENT_BINARY_DIR}/${_ld_name}.ld")
 
-# Flags du linker
-target_link_options(${PROJECT_NAME}.elf PRIVATE
-    -mcpu=cortex-m4
-    -mthumb
-    -mfpu=fpv4-sp-d16
-    -mfloat-abi=hard
-    -T${CMAKE_SOURCE_DIR}/linker/stm32l476rg_bootloader.ld
-    -Wl,--gc-sections
-    -Wl,-Map=${PROJECT_NAME}.map
-    --specs=nano.specs
-)
+    add_custom_command(
+        OUTPUT "${_generated_ld}"
+        COMMAND ${CMAKE_C_COMPILER} -E -P -x c -D__LINKER__
+                -I${CMAKE_SOURCE_DIR}/shared/include
+                "${TEMPLATE_PATH}" -o "${_generated_ld}"
+        DEPENDS "${TEMPLATE_PATH}" "${CMAKE_SOURCE_DIR}/shared/include/memory_map.h"
+        COMMENT "Preprocessing linker script ${_ld_name}.ld"
+        VERBATIM
+    )
 
-# Génération automatique des binaires .bin, .hex et affichage de la taille
-add_custom_command(TARGET ${PROJECT_NAME}.elf POST_BUILD
-    COMMAND ${CMAKE_SIZE} ${PROJECT_NAME}.elf
-    COMMAND ${CMAKE_OBJCOPY} -O binary ${PROJECT_NAME}.elf ${PROJECT_NAME}.bin
-    COMMAND ${CMAKE_OBJCOPY} -O ihex ${PROJECT_NAME}.elf ${PROJECT_NAME}.hex
-)
+    add_custom_target(${TARGET_NAME} DEPENDS "${_generated_ld}")
+    set(${OUT_LD_VAR} "${_generated_ld}" PARENT_SCOPE)
+endfunction()
+
+add_subdirectory(shared) 
+add_subdirectory(bootloader) 
+add_subdirectory(app)
