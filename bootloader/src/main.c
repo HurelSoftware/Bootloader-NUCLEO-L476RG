@@ -22,8 +22,41 @@
  */
 
 #include "stm32l476xx.h"
-
 #include "memory_map.h"
+#include "main.h"
+#include "drv_clk.h"
+
+static void bootloader_jump_to_app(void)
+{
+    const volatile uint32_t *const vector_table = (const volatile uint32_t *)FLASH_APP_START;
+    
+    const uint32_t app_msp = vector_table[0];
+    const uint32_t app_reset = vector_table[1];
+
+    /* 1. Disable global interrupts */
+    __disable_irq();
+
+    /* 2. Clear NVIC enable and pending registers */
+    for (uint8_t i = 0U; i < 8U; ++i)
+    {
+        NVIC->ICER[i] = 0xFFFFFFFFU;
+        NVIC->ICPR[i] = 0xFFFFFFFFU;
+    }
+
+    __DSB();
+
+    /* 3. Reset SysTick timer */
+    SysTick->CTRL = 0U;
+    SysTick->LOAD = 0U;
+    SysTick->VAL  = 0U;
+
+    /* 4. Update VTOR register */
+    SCB->VTOR = FLASH_APP_START;
+
+    /* 5. Hand over control via isolated assembly stub */
+    execute_user_code(app_msp, app_reset);
+
+}
 
 /**
  * @brief Bootloader entry point.
@@ -33,11 +66,7 @@
 int main(void)
 {
     SystemInit();
-
-    while (1)
-    {
-        __WFI();
-    }
-
+    bootloader_jump_to_app();
+    
     return 0;
 }

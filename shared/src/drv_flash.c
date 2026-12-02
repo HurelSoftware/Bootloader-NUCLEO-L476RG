@@ -118,9 +118,6 @@ static inline void flash_flush_caches(void)
 static void flash_pack_words(const uint8_t *src, uint32_t remaining, uint32_t words[2])
 {
     uint32_t chunk_len = (remaining >= 8U) ? 8U : remaining;
-
-    words[0] = 0xFFFFFFFFU;
-    words[1] = 0xFFFFFFFFU;
     (void)memcpy(words, src, chunk_len);
 }
 
@@ -278,12 +275,12 @@ flash_if_status_t flash_if_write(uint32_t dest_addr, const uint8_t *data, uint32
 
         for (uint32_t offset = 0U; offset < length; offset += 8U)
         {
-            uint32_t words[2] = {0u, 0U};
+            uint32_t words[2U] = {0u, 0U};
             flash_pack_words(&data[offset], length - offset, words);
 
             /* Program 64-bit double-word as two consecutive 32-bit word writes */
-            *(__IO uint32_t *)(uintptr_t)(dest_addr + offset) = words[0];
-            *(__IO uint32_t *)(uintptr_t)(dest_addr + offset + 4U) = words[1];
+            *(__IO uint32_t *)(uintptr_t)(dest_addr + offset) = words[0U];
+            *(__IO uint32_t *)(uintptr_t)(dest_addr + offset + 4U) = words[1U];
             __DSB();
 
             while ((FLASH->SR & FLASH_SR_BSY) != 0U)

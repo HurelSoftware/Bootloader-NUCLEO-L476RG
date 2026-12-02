@@ -6,6 +6,7 @@ add_preprocessed_linker_script(bootloader_ld_gen
 add_executable(bootloader.elf
     ${CMAKE_SOURCE_DIR}/cmsis/device/src/startup_stm32l476xx.s
     src/main.c
+    src/jump_stub.s
     ${CMAKE_SOURCE_DIR}/cmsis/device/src/system_stm32l4xx.c
 )
 

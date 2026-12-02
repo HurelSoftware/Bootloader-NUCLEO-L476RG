@@ -52,6 +52,6 @@ void drv_clk_init(void)
     RCC->CFGR = (RCC->CFGR & ~RCC_CFGR_SW) | RCC_CFGR_SW_PLL;
     while ((RCC->CFGR & RCC_CFGR_SWS) != RCC_CFGR_SWS_PLL);
 
-    // 6. Update CMSIS SystemCoreClock variable (if used)
+    // 6. Update CMSIS SystemCoreClock variable
     SystemCoreClock = 80000000U;
 }
