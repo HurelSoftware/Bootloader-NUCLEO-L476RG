@@ -4,6 +4,7 @@ add_library(drv_common STATIC
     src/drv_crc.c
     src/drv_flash.c
     src/drv_pwm.c
+    src/drv_timer.c
     src/drv_uart.c
 )
 

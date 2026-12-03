@@ -55,3 +55,53 @@ void drv_clk_init(void)
     // 6. Update CMSIS SystemCoreClock variable
     SystemCoreClock = 80000000U;
 }
+
+/**
+ * @brief Deinitialize the system clock configuration.
+ */
+void drv_clk_deinit(void)
+{
+    /* 1. Ensure MSI is ON and wait until ready */
+    RCC->CR |= RCC_CR_MSION;
+    while ((RCC->CR & RCC_CR_MSIRDY) == 0U)
+    {
+        /* Wait for MSI stabilization */
+    }
+
+    /* Set MSI range to 4 MHz (0110b) and select range from RCC_CR */
+    RCC->CR = (RCC->CR & ~RCC_CR_MSIRANGE_Msk) | RCC_CR_MSIRANGE_6 | RCC_CR_MSIRGSEL;
+    while ((RCC->CR & RCC_CR_MSIRDY) == 0U)
+    {
+        /* Wait for range switch to settle */
+    }
+
+    /* 2. Switch SYSCLK source back to MSI (SW = 00) */
+    RCC->CFGR &= ~RCC_CFGR_SW_Msk;
+    while ((RCC->CFGR & RCC_CFGR_SWS_Msk) != RCC_CFGR_SWS_MSI)
+    {
+        /* Wait until MSI is active system clock */
+    }
+
+    /* 3. Disable Main PLL and wait until unlocked */
+    RCC->CR &= ~RCC_CR_PLLON;
+    while ((RCC->CR & RCC_CR_PLLRDY) != 0U)
+    {
+        /* Wait for PLL shutdown */
+    }
+
+    /* Reset PLLCFGR and AHB/APB prescalers to default reset values */
+    RCC->PLLCFGR = 0x00001000U;
+    RCC->CFGR    = 0x00000000U;
+
+    /* 4. Reduce Flash latency back to 0 Wait States (valid <= 16 MHz) */
+    FLASH->ACR = (FLASH->ACR & ~FLASH_ACR_LATENCY_Msk) | FLASH_ACR_LATENCY_0WS;
+    while ((FLASH->ACR & FLASH_ACR_LATENCY_Msk) != FLASH_ACR_LATENCY_0WS)
+    {
+        /* Wait for Flash latency update */
+    }
+
+    __DSB();
+    __ISB();
+
+    SystemCoreClock = 4000000U;
+}

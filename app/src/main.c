@@ -22,6 +22,8 @@
  */
 
 #include "stm32l476xx.h" 
+#include "drv_clk.h"
+#include "drv_pwm.h"
 
 /**
  * @brief Application entry point.
@@ -32,6 +34,10 @@ int main(void)
 {
     /* Initialisation minimale */
     SystemInit();
+    drv_clk_init();
+
+    drv_pwm_init(1U, 50U);
+    drv_pwm_enable();
 
     while (1)
     {

@@ -25,10 +25,36 @@
 #include "memory_map.h"
 #include "main.h"
 #include "drv_clk.h"
+#include "drv_pwm.h"
+#include "drv_timer.h"
+
+static void bootloader_jump_to_app(void);
+
+/**
+ * @brief Bootloader entry point.
+ *
+ * @return int Unused in bare-metal execution (loops indefinitely).
+ */
+int main(void)
+{
+    SystemInit();
+    drv_clk_init();
+
+    drv_pwm_init(1U, 100U);
+    drv_pwm_enable();
+
+    drv_timer_init(bootloader_jump_to_app);
+    drv_timer_enable();
+
+    return 0;
+}
+
 
 static void bootloader_jump_to_app(void)
 {
     const volatile uint32_t *const vector_table = (const volatile uint32_t *)FLASH_APP_START;
+
+    drv_clk_deinit();
     
     const uint32_t app_msp = vector_table[0];
     const uint32_t app_reset = vector_table[1];
@@ -56,17 +82,4 @@ static void bootloader_jump_to_app(void)
     /* 5. Hand over control via isolated assembly stub */
     execute_user_code(app_msp, app_reset);
 
-}
-
-/**
- * @brief Bootloader entry point.
- *
- * @return int Unused in bare-metal execution (loops indefinitely).
- */
-int main(void)
-{
-    SystemInit();
-    bootloader_jump_to_app();
-    
-    return 0;
 }

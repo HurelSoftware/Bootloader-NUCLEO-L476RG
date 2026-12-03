@@ -29,4 +29,9 @@
  */
 void drv_clk_init(void);
 
+/**
+ * @brief Deinitialize the system clock configuration.
+ */
+void drv_clk_deinit(void);
+
 #endif /* DRV_CLK_H */
