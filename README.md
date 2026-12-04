@@ -1,11 +1,18 @@
 # Bootloader-NUCLEO-L476RG
 
+[![Checked with Spartan Check](https://img.shields.io/badge/Checked%20with-Spartan%20Check-0F172A?style=flat-square)](https://spartan-check.com/)
+[![Standards: BARR-C:2018 | CERT-C | ANSSI-C](https://img.shields.io/badge/Standards-BARR--C%3A2018%20%7C%20CERT--C%20%7C%20ANSSI--C-2563EB?style=flat-square)](https://spartan-check.com/)
+[![Target: STM32L476RG Cortex-M4F](https://img.shields.io/badge/Target-STM32L476RG%20(Cortex--M4F)-059669?style=flat-square)](#flash-memory-layout)
+[![C11 Bare-Metal](https://img.shields.io/badge/C11-Bare--Metal%20(CMSIS)-475569?style=flat-square)](#building)
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-64748B?style=flat-square)](LICENSE)
+
 Bare-metal custom bootloader and application firmware for the **STMicroelectronics NUCLEO-L476RG** (`STM32L476RG`, ARM Cortex-M4F).
 
-The project is written in C11 directly on top of CMSIS (without STM32 HAL/LL) and includes:
-- **`bootloader/`**: Bootloader firmware linked at the start of internal Flash.
-- **`app/`**: Test application targets (`app_v1` and `app_v2`) linked at the application Flash offset with relocated vector tables (`VTOR`).
-- **`shared/`**: Shared bare-metal drivers (`drv_common`) for system clock (80 MHz PLL), internal Flash erase/program, UART (`USART2`), hardware CRC-32, PWM (`TIM2_CH1`), core exception handlers, and the single-source-of-truth memory map (`shared/include/memory_map.h`).
+The project is written in C11 directly on top of CMSIS (without STM32 HAL/LL) and serves as a real-world bare-metal reference codebase checked with [Spartan Check](https://spartan-check.com/):
+
+- **`bootloader/`**: Bootloader firmware linked at the start of internal Flash, handling system clock setup, `TIM6` timeout jump, peripheral/clock teardown, `VTOR` relocation, and application handoff via `jump_stub.s`.
+- **`app/`**: Test application targets (`app_v1` and `app_v2`) linked at the application Flash offset with relocated vector tables (`VTOR`) and PWM output on `LD2`.
+- **`shared/`**: Shared bare-metal drivers (`drv_common`) for system clock (80 MHz PLL + deinit), internal Flash erase/program, UART (`USART2`), hardware CRC-32, PWM (`TIM2_CH1`), timer (`TIM6`), core exception handlers, and the single-source-of-truth memory map (`shared/include/memory_map.h`).
 - **`linker/`**: Preprocessed GNU linker script templates (`.ld.S`) derived from `memory_map.h`.
 
 ## Flash Memory Layout
@@ -34,6 +41,15 @@ Generated firmware binaries:
 - `build/bootloader/bootloader.elf` / `build/bootloader/bootloader.bin`
 - `build/app/app_v1.elf` / `build/app/app_v1.bin`
 - `build/app/app_v2.elf` / `build/app/app_v2.bin`
+
+## Static Analysis with Spartan Check
+
+This codebase is checked with **[Spartan Check](https://spartan-check.com/)** — deterministic static analysis paired with targeted AI patch generation for embedded C/C++ (`BARR-C:2018`, `CERT-C`, and `ANSSI-C`).
+
+**Try it on this repository in seconds:**
+1. Open **[spartan-check.com](https://spartan-check.com/)** (free tier available, no credit card required).
+2. Audit directly via **Git URL / Commit SHA-1** or drag-and-drop your local clone — no CMake or CI pipeline changes needed.
+3. Inspect compliance findings and ready-to-apply unified diffs (ephemeral RAM analysis, zero model retraining).
 
 ## License
 
