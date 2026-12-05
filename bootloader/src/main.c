@@ -21,6 +21,9 @@
  * limitations under the License.
  */
 
+#include <stdbool.h>
+#include <stdint.h>
+
 #include "stm32l476xx.h"
 #include "memory_map.h"
 #include "main.h"
@@ -28,7 +31,10 @@
 #include "drv_pwm.h"
 #include "drv_timer.h"
 
+static volatile bool jump_flag = false;
+
 static void bootloader_jump_to_app(void);
+static void timer_callback(void);
 
 /**
  * @brief Bootloader entry point.
@@ -43,43 +49,61 @@ int main(void)
     drv_pwm_init(1U, 100U);
     drv_pwm_enable();
 
-    drv_timer_init(bootloader_jump_to_app);
+    drv_timer_init(timer_callback);
     drv_timer_enable();
+
+    /* Wait in Thread mode until the timer ISR sets the flag */
+    while (!jump_flag)
+    {
+        __WFI(); /* Wait For Interrupt to save power while idling */
+    }
+
+    bootloader_jump_to_app();
 
     return 0;
 }
 
+static void timer_callback(void)
+{
+    jump_flag = true;
+}
 
 static void bootloader_jump_to_app(void)
 {
     const volatile uint32_t *const vector_table = (const volatile uint32_t *)FLASH_APP_START;
-
-    drv_clk_deinit();
     
     const uint32_t app_msp = vector_table[0];
     const uint32_t app_reset = vector_table[1];
 
-    /* 1. Disable global interrupts */
-    __disable_irq();
-
-    /* 2. Clear NVIC enable and pending registers */
-    for (uint8_t i = 0U; i < 8U; ++i)
+    if((app_msp != 0xFFFFFFFF) && (app_reset != 0xFFFFFFFF))
     {
-        NVIC->ICER[i] = 0xFFFFFFFFU;
-        NVIC->ICPR[i] = 0xFFFFFFFFU;
+        drv_timer_disable();
+        drv_pwm_disable();
+        drv_clk_deinit();
+
+        /* 1. Disable global interrupts */
+        __disable_irq();
+
+        /* 2. Clear NVIC enable and pending registers */
+        for (uint8_t i = 0U; i < 8U; ++i)
+        {
+            NVIC->ICER[i] = 0xFFFFFFFFU;
+            NVIC->ICPR[i] = 0xFFFFFFFFU;
+        }
+
+        __DSB();
+
+        /* 3. Reset SysTick timer */
+        SysTick->CTRL = 0U;
+        SysTick->LOAD = 0U;
+        SysTick->VAL  = 0U;
+
+        /* 4. Update VTOR register */
+        SCB->VTOR = FLASH_APP_START;
+
+        __enable_irq();
+
+        /* 5. Hand over control via isolated assembly stub */
+        execute_user_code(app_msp, app_reset);
     }
-
-    __DSB();
-
-    /* 3. Reset SysTick timer */
-    SysTick->CTRL = 0U;
-    SysTick->LOAD = 0U;
-    SysTick->VAL  = 0U;
-
-    /* 4. Update VTOR register */
-    SCB->VTOR = FLASH_APP_START;
-
-    /* 5. Hand over control via isolated assembly stub */
-    execute_user_code(app_msp, app_reset);
-
 }

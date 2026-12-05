@@ -108,18 +108,6 @@ static inline void flash_flush_caches(void)
     FLASH->ACR |= (acr & (FLASH_ACR_ICEN | FLASH_ACR_DCEN));
 }
 
-/**
- * @brief Pack up to 8 source bytes into two 32-bit words with 0xFF padding.
- *
- * @param[in]  src       Pointer to the source byte buffer.
- * @param[in]  remaining Number of bytes remaining in @p src.
- * @param[out] words     Destination 2-word array representing one 64-bit double-word.
- */
-static void flash_pack_words(const uint8_t *src, uint32_t remaining, uint32_t words[2])
-{
-    uint32_t chunk_len = (remaining >= 8U) ? 8U : remaining;
-    (void)memcpy(words, src, chunk_len);
-}
 
 /**
  * @brief Erase a single 2 KB Flash page in the specified bank.
@@ -131,10 +119,8 @@ static void flash_pack_words(const uint8_t *src, uint32_t remaining, uint32_t wo
  */
 static flash_if_status_t erase_single_page(uint32_t bank_bit, uint32_t page_num)
 {
-    flash_if_status_t ret = FLASH_IF_OK;
-
     while ((FLASH->SR & FLASH_SR_BSY) != 0U)
-    {
+    { 
         __NOP();
     }
 
@@ -150,25 +136,22 @@ static flash_if_status_t erase_single_page(uint32_t bank_bit, uint32_t page_num)
     FLASH->CR |= FLASH_CR_STRT;
 
     /* Wait for completion */
-    while ((FLASH->SR & FLASH_SR_BSY) != 0U)
-    {
+    while ((FLASH->SR & FLASH_SR_BSY) != 0U)   
+    { 
         __NOP();
     }
 
-    /* Clear page-erase control bits */
+    /* Clean control bits */
     FLASH->CR &= ~(FLASH_CR_PER | FLASH_CR_BKER | FLASH_CR_PNB);
 
-    if ((FLASH->SR & FLASH_SR_ALL_ERRORS) != 0U)
+    if ((FLASH->SR & FLASH_SR_ALL_ERRORS) != 0U) 
     {
         FLASH->SR = FLASH_SR_ALL_ERRORS;
-        ret = FLASH_IF_ERR_ERASE;
-    }
-    else
-    {
-        FLASH->SR = FLASH_SR_EOP;
+        return FLASH_IF_ERR_ERASE;
     }
 
-    return ret;
+    FLASH->SR = FLASH_SR_EOP;
+    return FLASH_IF_OK;
 }
 
 /**
@@ -184,50 +167,45 @@ static flash_if_status_t erase_single_page(uint32_t bank_bit, uint32_t page_num)
  */
 flash_if_status_t flash_if_erase_range(uint32_t start_addr, uint32_t size_bytes)
 {
-    flash_if_status_t ret = FLASH_IF_OK;
-
-    if ((is_address_allowed(start_addr, size_bytes) == 0U) ||
-        ((start_addr % FLASH_PAGE_SIZE_BYTES) != 0U))
+    if (!is_address_allowed(start_addr, size_bytes) || 
+    ((start_addr % FLASH_PAGE_SIZE_BYTES) != 0U)) 
     {
-        ret = FLASH_IF_ERR_ADDR;
+        return FLASH_IF_ERR_ADDR;
     }
-    else
+
+    uint32_t num_pages = (size_bytes + FLASH_PAGE_SIZE_BYTES - 1U) / FLASH_PAGE_SIZE_BYTES;
+    uint32_t current_addr = start_addr;
+
+    flash_unlock();
+
+    for (uint32_t i = 0U; i < num_pages; ++i) 
     {
-        uint32_t num_pages = (size_bytes + FLASH_PAGE_SIZE_BYTES - 1U) / FLASH_PAGE_SIZE_BYTES;
-        uint32_t current_addr = start_addr;
+        uint32_t bank_bit;
+        uint32_t page_num;
 
-        flash_unlock();
-
-        for (uint32_t i = 0U; i < num_pages; ++i)
+        if (current_addr <= FLASH_BANK1_END_ADDR) 
         {
-            uint32_t bank_bit;
-            uint32_t page_num;
-
-            if (current_addr <= FLASH_BANK1_END_ADDR)
-            {
-                bank_bit = 0U;
-                page_num = (current_addr - FLASH_BANK1_START_ADDR) / FLASH_PAGE_SIZE_BYTES;
-            }
-            else
-            {
-                bank_bit = FLASH_CR_BKER;
-                page_num = (current_addr - FLASH_BANK2_START_ADDR) / FLASH_PAGE_SIZE_BYTES;
-            }
-
-            if (erase_single_page(bank_bit, page_num) != FLASH_IF_OK)
-            {
-                ret = FLASH_IF_ERR_ERASE;
-                break;
-            }
-
-            current_addr += FLASH_PAGE_SIZE_BYTES;
+            bank_bit = 0U;
+            page_num = (current_addr - FLASH_BASE) / FLASH_PAGE_SIZE_BYTES;
+        } 
+        else 
+        {
+            bank_bit = FLASH_CR_BKER;
+            page_num = (current_addr - (FLASH_BANK1_END_ADDR + 1U)) / FLASH_PAGE_SIZE_BYTES;
         }
 
-        flash_lock();
-        flash_flush_caches();
+        if (erase_single_page(bank_bit, page_num) != FLASH_IF_OK) 
+        {
+            flash_lock();
+            return FLASH_IF_ERR_ERASE;
+        }
+
+        current_addr += FLASH_PAGE_SIZE_BYTES;
     }
 
-    return ret;
+    flash_lock();
+    flash_flush_caches();
+    return FLASH_IF_OK;
 }
 
 /**
@@ -250,76 +228,81 @@ flash_if_status_t flash_if_erase_range(uint32_t start_addr, uint32_t size_bytes)
  */
 flash_if_status_t flash_if_write(uint32_t dest_addr, const uint8_t *data, uint32_t length)
 {
-    flash_if_status_t ret = FLASH_IF_OK;
-
-    if ((data == NULL) ||
-        (is_address_allowed(dest_addr, length) == 0U) ||
-        ((dest_addr % 8U) != 0U))
+    if ((data == NULL) || 
+        !is_address_allowed(dest_addr, length) || 
+        ((dest_addr % 8U) != 0U)) 
     {
-        ret = FLASH_IF_ERR_ADDR;
+        return FLASH_IF_ERR_ADDR;
     }
-    else
+
+    flash_unlock();
+
+    while ((FLASH->SR & FLASH_SR_BSY) != 0U) 
+    { 
+        __NOP();
+    }
+
+    FLASH->SR = FLASH_SR_ALL_ERRORS | FLASH_SR_EOP;
+
+    /* Enable standard double-word programming */
+    FLASH->CR &= ~(FLASH_CR_PER | FLASH_CR_MER1 | FLASH_CR_MER2 | FLASH_CR_FSTPG);
+    FLASH->CR |= FLASH_CR_PG;
+
+    flash_if_status_t status = FLASH_IF_OK;
+    uint32_t offset = 0U;
+
+    while (offset < length) 
     {
-        flash_unlock();
+        uint32_t words[2] = { 0xFFFFFFFFU, 0xFFFFFFFFU };
+        uint32_t remaining = length - offset;
+        uint32_t chunk_len = (remaining >= 8U) ? 8U : remaining;
+
+        memcpy(words, &data[offset], chunk_len);
+
+        /* Program 64-bit double-word as two consecutive 32-bit word writes */
+        *(__IO uint32_t *)(dest_addr + offset)      = words[0];
+        *(__IO uint32_t *)(dest_addr + offset + 4U) = words[1];
 
         while ((FLASH->SR & FLASH_SR_BSY) != 0U)
-        {
+        { 
             __NOP();
         }
 
-        FLASH->SR = FLASH_SR_ALL_ERRORS | FLASH_SR_EOP;
-
-        /* Enable standard 64-bit double-word programming */
-        FLASH->CR &= ~(FLASH_CR_PER | FLASH_CR_MER1 | FLASH_CR_MER2 | FLASH_CR_FSTPG);
-        FLASH->CR |= FLASH_CR_PG;
-
-        for (uint32_t offset = 0U; offset < length; offset += 8U)
+        if ((FLASH->SR & FLASH_SR_ALL_ERRORS) != 0U) 
         {
-            uint32_t words[2U] = {0u, 0U};
-            flash_pack_words(&data[offset], length - offset, words);
-
-            /* Program 64-bit double-word as two consecutive 32-bit word writes */
-            *(__IO uint32_t *)(uintptr_t)(dest_addr + offset) = words[0U];
-            *(__IO uint32_t *)(uintptr_t)(dest_addr + offset + 4U) = words[1U];
-            __DSB();
-
-            while ((FLASH->SR & FLASH_SR_BSY) != 0U)
-            {
-                __NOP();
-            }
-
-            if ((FLASH->SR & FLASH_SR_ALL_ERRORS) != 0U)
-            {
-                FLASH->SR = FLASH_SR_ALL_ERRORS;
-                ret = FLASH_IF_ERR_WRITE;
-                break;
-            }
-
-            FLASH->SR = FLASH_SR_EOP;
+            FLASH->SR = FLASH_SR_ALL_ERRORS;
+            status = FLASH_IF_ERR_WRITE;
+            break;
         }
 
-        /* Disable programming mode, re-lock Flash, and invalidate caches */
-        FLASH->CR &= ~FLASH_CR_PG;
-        flash_lock();
-        flash_flush_caches();
+        FLASH->SR = FLASH_SR_EOP;
+        offset += 8U;
+    }
 
-        if (ret == FLASH_IF_OK)
+    /* Disable programming mode and re-lock */
+    FLASH->CR &= ~FLASH_CR_PG;
+
+    flash_lock();
+    flash_flush_caches();
+
+    if (status != FLASH_IF_OK) 
+    {
+        return status;
+    }
+
+    /* Post-write readback verification after cache flush */
+    for (uint32_t i = 0U; i < length; i += 8U) 
+    {
+        uint32_t expected[2] = { 0xFFFFFFFFU, 0xFFFFFFFFU };
+        uint32_t remaining = length - i;
+        memcpy(expected, &data[i], (remaining >= 8U) ? 8U : remaining);
+
+        if ((*(__IO uint32_t *)(dest_addr + i)      != expected[0]) ||
+            (*(__IO uint32_t *)(dest_addr + i + 4U) != expected[1])) 
         {
-            /* Post-write readback verification after cache flush */
-            for (uint32_t i = 0U; i < length; i += 8U)
-            {
-                uint32_t expected[2] = {0u, 0U};
-                flash_pack_words(&data[i], length - i, expected);
-
-                if ((*(__IO uint32_t *)(uintptr_t)(dest_addr + i) != expected[0]) ||
-                    (*(__IO uint32_t *)(uintptr_t)(dest_addr + i + 4U) != expected[1]))
-                {
-                    ret = FLASH_IF_ERR_VERIFY;
-                    break;
-                }
-            }
+            return FLASH_IF_ERR_VERIFY;
         }
     }
 
-    return ret;
+    return FLASH_IF_OK;
 }

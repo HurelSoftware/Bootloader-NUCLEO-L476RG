@@ -1,5 +1,10 @@
-add_library(drv_common STATIC
+add_library(core_exceptions OBJECT
     src/core_exceptions.c
+)
+target_include_directories(core_exceptions PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(core_exceptions PRIVATE cmsis_headers)
+
+add_library(drv_common STATIC
     src/drv_clk.c
     src/drv_crc.c
     src/drv_flash.c
@@ -12,3 +17,4 @@ add_library(drv_common STATIC
 target_include_directories(drv_common PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 
 target_link_libraries(drv_common PUBLIC cmsis_headers)
+target_sources(drv_common INTERFACE $<TARGET_OBJECTS:core_exceptions>)
