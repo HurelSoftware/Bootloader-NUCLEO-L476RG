@@ -22,7 +22,6 @@
  */
 
 #include "core_exceptions.h"
-
 #include <stdint.h>
 
 #include "stm32l476xx.h"
@@ -45,21 +44,29 @@ void Reset_Handler(void)
     const uint32_t *src = _sidata;
     uint32_t *dst = _sdata;
 
+    /* 1. Initialize .data segment */
     while ((uintptr_t)dst < (uintptr_t)_edata)
     {
         *dst++ = *src++;
     }
 
+    /* 2. Zero-initialize .bss segment */
     dst = _sbss;
     while ((uintptr_t)dst < (uintptr_t)_ebss)
     {
         *dst++ = 0U;
     }
 
+    /* 3. Initialize MCU system (FPU and VTOR) */
     SystemInit();
+
+    /* 4. Initialize standard library / static constructors */
     __libc_init_array();
+
+    /* 5. Enter application */
     (void)main();
 
+    /* 6. Fallback trap */
     while (1)
     {
         __WFI();
