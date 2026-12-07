@@ -28,3 +28,6 @@ compile_commands.json
 *~
 *.swp
 *.swo
+
+# Local agent configuration
+.agents/
