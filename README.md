@@ -42,6 +42,13 @@ Generated firmware binaries:
 - `build/app/app_v1.elf` / `build/app/app_v1.bin`
 - `build/app/app_v2.elf` / `build/app/app_v2.bin`
 
+## Roadmap
+
+- [x] Drivers
+- [x] Basic applications
+- [x] Check bootloader jump to application
+- [ ] Add UART flashing and CRC check
+
 ## Static Analysis with Spartan Check
 
 This codebase is checked with **[Spartan Check](https://spartan-check.com/)** — deterministic static analysis paired with targeted AI patch generation for embedded C/C++ (`BARR-C:2018`, `CERT-C`, and `ANSSI-C`).
