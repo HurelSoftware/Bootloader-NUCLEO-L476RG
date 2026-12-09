@@ -87,7 +87,7 @@ uint32_t drv_crc_compute(const uint8_t *data, size_t len)
         const uint32_t *words = (const uint32_t *)data;
         size_t word_count = len / 4U;
 
-        for (size_t w = 0U; w < word_count; ++w)
+        for (size_t w = 0U; w < word_count; w++)
         {
             CRC->DR = __REV(words[w]);
         }
@@ -95,9 +95,10 @@ uint32_t drv_crc_compute(const uint8_t *data, size_t len)
     }
 
     /* Tail bytes: 8-bit right-aligned access to CRC_DR */
-    for (; i < len; ++i)
+    while (i < len)
     {
         *(__IO uint8_t *)&CRC->DR = data[i];
+        i++;
     }
 
     /* Final XOR required by standard CRC-32 */

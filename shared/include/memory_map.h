@@ -25,7 +25,7 @@
 #define MEMORY_MAP_H
 
 #ifdef __LINKER__
-#define MEM_U(x) x
+#define MEM_U(x) (x)
 #else
 #define MEM_U_CONCAT(x) x##U
 #define MEM_U(x)        MEM_U_CONCAT(x)

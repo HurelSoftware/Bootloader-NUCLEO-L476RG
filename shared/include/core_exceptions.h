@@ -24,6 +24,17 @@
 #ifndef CORE_EXCEPTIONS_H
 #define CORE_EXCEPTIONS_H
 
+#include <stdint.h>
+
+extern uint32_t _sidata[];
+extern uint32_t _sdata[];
+extern uint32_t _edata[];
+extern uint32_t _sbss[];
+extern uint32_t _ebss[];
+
+extern void __libc_init_array(void);
+extern int main(void);
+
 /**
  * @brief Reset exception handler (C runtime startup and entry to main).
  */

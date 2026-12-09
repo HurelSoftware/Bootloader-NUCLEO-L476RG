@@ -43,6 +43,4 @@ int main(void)
     {
         __WFI();
     }
-
-    return 0;
 }

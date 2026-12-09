@@ -22,7 +22,24 @@
  */
 
 #include "drv_clk.h"
+#include <stdbool.h>
+#include <stdint.h>
 #include "stm32l476xx.h"
+
+#define CLK_POLL_TIMEOUT (100000U)
+
+static inline bool clk_wait_flag(volatile const uint32_t *reg,
+                          uint32_t mask,
+                          uint32_t expected,
+                          uint32_t timeout)
+{
+    while (((*reg & mask) != expected) && (timeout > 0U))
+    {
+        timeout--;
+    }
+
+    return ((*reg & mask) == expected);
+}
 
 /**
  * @brief Initialize the system clock configuration.
@@ -31,11 +48,17 @@ void drv_clk_init(void)
 {
     // 1. Set Flash latency to 4 wait states + enable caches & prefetch (for 80 MHz in Range 1)
     FLASH->ACR = FLASH_ACR_LATENCY_4WS | FLASH_ACR_PRFTEN | FLASH_ACR_ICEN | FLASH_ACR_DCEN;
-    while ((FLASH->ACR & FLASH_ACR_LATENCY) != FLASH_ACR_LATENCY_4WS);
+    if (!clk_wait_flag(&FLASH->ACR, FLASH_ACR_LATENCY, FLASH_ACR_LATENCY_4WS, CLK_POLL_TIMEOUT))
+    {
+        return;
+    }
 
     // 2. Ensure PLL is disabled before configuring
     RCC->CR &= ~RCC_CR_PLLON;
-    while (RCC->CR & RCC_CR_PLLRDY);
+    if (!clk_wait_flag(&RCC->CR, RCC_CR_PLLRDY, 0U, CLK_POLL_TIMEOUT))
+    {
+        return;
+    }
 
     // 3. Configure PLL: Source = MSI (4 MHz), PLLM = 1 (0), PLLN = 40, PLLR = 2 (0), enable PLLR
     RCC->PLLCFGR = RCC_PLLCFGR_PLLSRC_MSI
@@ -46,11 +69,17 @@ void drv_clk_init(void)
 
     // 4. Enable PLL and wait for lock
     RCC->CR |= RCC_CR_PLLON;
-    while (!(RCC->CR & RCC_CR_PLLRDY));
+    if (!clk_wait_flag(&RCC->CR, RCC_CR_PLLRDY, RCC_CR_PLLRDY, CLK_POLL_TIMEOUT))
+    {
+        return;
+    }
 
     // 5. Switch SYSCLK to PLL and wait until active (HPRE, PPRE1, PPRE2 remain /1)
     RCC->CFGR = (RCC->CFGR & ~RCC_CFGR_SW) | RCC_CFGR_SW_PLL;
-    while ((RCC->CFGR & RCC_CFGR_SWS) != RCC_CFGR_SWS_PLL);
+    if (!clk_wait_flag(&RCC->CFGR, RCC_CFGR_SWS, RCC_CFGR_SWS_PLL, CLK_POLL_TIMEOUT))
+    {
+        return;
+    }
 
     // 6. Update CMSIS SystemCoreClock variable
     SystemCoreClock = 80000000U;
@@ -63,30 +92,30 @@ void drv_clk_deinit(void)
 {
     /* 1. Ensure MSI is ON and wait until ready */
     RCC->CR |= RCC_CR_MSION;
-    while ((RCC->CR & RCC_CR_MSIRDY) == 0U)
+    if (!clk_wait_flag(&RCC->CR, RCC_CR_MSIRDY, RCC_CR_MSIRDY, CLK_POLL_TIMEOUT))
     {
-        /* Wait for MSI stabilization */
+        return;
     }
 
     /* Set MSI range to 4 MHz (0110b) and select range from RCC_CR */
     RCC->CR = (RCC->CR & ~RCC_CR_MSIRANGE_Msk) | RCC_CR_MSIRANGE_6 | RCC_CR_MSIRGSEL;
-    while ((RCC->CR & RCC_CR_MSIRDY) == 0U)
+    if (!clk_wait_flag(&RCC->CR, RCC_CR_MSIRDY, RCC_CR_MSIRDY, CLK_POLL_TIMEOUT))
     {
-        /* Wait for range switch to settle */
+        return;
     }
 
     /* 2. Switch SYSCLK source back to MSI (SW = 00) */
     RCC->CFGR &= ~RCC_CFGR_SW_Msk;
-    while ((RCC->CFGR & RCC_CFGR_SWS_Msk) != RCC_CFGR_SWS_MSI)
+    if (!clk_wait_flag(&RCC->CFGR, RCC_CFGR_SWS_Msk, RCC_CFGR_SWS_MSI, CLK_POLL_TIMEOUT))
     {
-        /* Wait until MSI is active system clock */
+        return;
     }
 
     /* 3. Disable Main PLL and wait until unlocked */
     RCC->CR &= ~RCC_CR_PLLON;
-    while ((RCC->CR & RCC_CR_PLLRDY) != 0U)
+    if (!clk_wait_flag(&RCC->CR, RCC_CR_PLLRDY, 0U, CLK_POLL_TIMEOUT))
     {
-        /* Wait for PLL shutdown */
+        return;
     }
 
     /* Reset PLLCFGR and AHB/APB prescalers to default reset values */
@@ -95,10 +124,7 @@ void drv_clk_deinit(void)
 
     /* 4. Reduce Flash latency back to 0 Wait States (valid <= 16 MHz) */
     FLASH->ACR = (FLASH->ACR & ~FLASH_ACR_LATENCY_Msk) | FLASH_ACR_LATENCY_0WS;
-    while ((FLASH->ACR & FLASH_ACR_LATENCY_Msk) != FLASH_ACR_LATENCY_0WS)
-    {
-        /* Wait for Flash latency update */
-    }
+    (void)clk_wait_flag(&FLASH->ACR, FLASH_ACR_LATENCY_Msk, FLASH_ACR_LATENCY_0WS, CLK_POLL_TIMEOUT);
 
     __DSB();
     __ISB();

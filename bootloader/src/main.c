@@ -85,7 +85,7 @@ static void bootloader_jump_to_app(void)
         __disable_irq();
 
         /* 2. Clear NVIC enable and pending registers */
-        for (uint8_t i = 0U; i < 8U; ++i)
+        for (uint8_t i = 0U; i < 8U; i++)
         {
             NVIC->ICER[i] = 0xFFFFFFFFU;
             NVIC->ICPR[i] = 0xFFFFFFFFU;

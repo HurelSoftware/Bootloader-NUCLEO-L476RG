@@ -33,7 +33,7 @@ static tim6_timeout_cb_t g_timeout_cb = NULL;
  */
 void drv_timer_init(tim6_timeout_cb_t callback)
 {
-
+    NVIC_DisableIRQ(TIM6_DAC_IRQn);
     g_timeout_cb = callback;
 
     /* 1. Enable TIM6 clock on APB1 */
@@ -89,9 +89,10 @@ void TIM6_DAC_IRQHandler(void)
     {
         TIM6->SR &= ~TIM_SR_UIF;
 
-        if (g_timeout_cb != NULL)
+        tim6_timeout_cb_t cb = g_timeout_cb;
+        if (cb != NULL)
         {
-            g_timeout_cb();
+            cb();
         }
     }
 }

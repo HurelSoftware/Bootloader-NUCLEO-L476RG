@@ -23,6 +23,7 @@
 
 #include "drv_flash.h"
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <string.h>
 
@@ -42,14 +43,29 @@
                                  FLASH_SR_MISERR | FLASH_SR_FASTERR | FLASH_SR_RDERR  | \
                                  FLASH_SR_OPTVERR)
 
+#define FLASH_BSY_TIMEOUT       (4000000U)
+
+static inline bool flash_wait_not_busy(uint32_t timeout)
+{
+    while (((FLASH->SR & FLASH_SR_BSY) != 0U) && (timeout > 0U))
+    {
+        timeout--;
+        __NOP();
+    }
+
+    return ((FLASH->SR & FLASH_SR_BSY) == 0U);
+}
+
 /**
  * @brief Unlock the Flash control register (FLASH->CR) for erase and program operations.
+ *
+ * @return bool true if unlocked successfully, false on busy timeout.
  */
-static inline void flash_unlock(void)
+static inline bool flash_unlock(void)
 {
-    while ((FLASH->SR & FLASH_SR_BSY) != 0U)
+    if (!flash_wait_not_busy(FLASH_BSY_TIMEOUT))
     {
-        __NOP();
+        return false;
     }
 
     if ((FLASH->CR & FLASH_CR_LOCK) != 0U)
@@ -57,6 +73,8 @@ static inline void flash_unlock(void)
         FLASH->KEYR = FLASH_KEY1;
         FLASH->KEYR = FLASH_KEY2;
     }
+
+    return true;
 }
 
 /**
@@ -119,9 +137,9 @@ static inline void flash_flush_caches(void)
  */
 static flash_if_status_t erase_single_page(uint32_t bank_bit, uint32_t page_num)
 {
-    while ((FLASH->SR & FLASH_SR_BSY) != 0U)
-    { 
-        __NOP();
+    if (!flash_wait_not_busy(FLASH_BSY_TIMEOUT))
+    {
+        return FLASH_IF_ERR_ERASE;
     }
 
     FLASH->SR = FLASH_SR_ALL_ERRORS | FLASH_SR_EOP;
@@ -136,13 +154,15 @@ static flash_if_status_t erase_single_page(uint32_t bank_bit, uint32_t page_num)
     FLASH->CR |= FLASH_CR_STRT;
 
     /* Wait for completion */
-    while ((FLASH->SR & FLASH_SR_BSY) != 0U)   
-    { 
-        __NOP();
-    }
+    bool ready = flash_wait_not_busy(FLASH_BSY_TIMEOUT);
 
     /* Clean control bits */
     FLASH->CR &= ~(FLASH_CR_PER | FLASH_CR_BKER | FLASH_CR_PNB);
+
+    if (!ready)
+    {
+        return FLASH_IF_ERR_ERASE;
+    }
 
     if ((FLASH->SR & FLASH_SR_ALL_ERRORS) != 0U) 
     {
@@ -176,9 +196,12 @@ flash_if_status_t flash_if_erase_range(uint32_t start_addr, uint32_t size_bytes)
     uint32_t num_pages = (size_bytes + FLASH_PAGE_SIZE_BYTES - 1U) / FLASH_PAGE_SIZE_BYTES;
     uint32_t current_addr = start_addr;
 
-    flash_unlock();
+    if (!flash_unlock())
+    {
+        return FLASH_IF_ERR_ERASE;
+    }
 
-    for (uint32_t i = 0U; i < num_pages; ++i) 
+    for (uint32_t i = 0U; i < num_pages; i++) 
     {
         uint32_t bank_bit;
         uint32_t page_num;
@@ -235,11 +258,15 @@ flash_if_status_t flash_if_write(uint32_t dest_addr, const uint8_t *data, uint32
         return FLASH_IF_ERR_ADDR;
     }
 
-    flash_unlock();
+    if (!flash_unlock())
+    {
+        return FLASH_IF_ERR_WRITE;
+    }
 
-    while ((FLASH->SR & FLASH_SR_BSY) != 0U) 
-    { 
-        __NOP();
+    if (!flash_wait_not_busy(FLASH_BSY_TIMEOUT))
+    {
+        flash_lock();
+        return FLASH_IF_ERR_WRITE;
     }
 
     FLASH->SR = FLASH_SR_ALL_ERRORS | FLASH_SR_EOP;
@@ -263,9 +290,10 @@ flash_if_status_t flash_if_write(uint32_t dest_addr, const uint8_t *data, uint32
         *(__IO uint32_t *)(dest_addr + offset)      = words[0];
         *(__IO uint32_t *)(dest_addr + offset + 4U) = words[1];
 
-        while ((FLASH->SR & FLASH_SR_BSY) != 0U)
-        { 
-            __NOP();
+        if (!flash_wait_not_busy(FLASH_BSY_TIMEOUT))
+        {
+            status = FLASH_IF_ERR_WRITE;
+            break;
         }
 
         if ((FLASH->SR & FLASH_SR_ALL_ERRORS) != 0U) 
@@ -295,7 +323,8 @@ flash_if_status_t flash_if_write(uint32_t dest_addr, const uint8_t *data, uint32
     {
         uint32_t expected[2] = { 0xFFFFFFFFU, 0xFFFFFFFFU };
         uint32_t remaining = length - i;
-        memcpy(expected, &data[i], (remaining >= 8U) ? 8U : remaining);
+        uint32_t chunk_len = (remaining >= 8U) ? 8U : remaining;
+        memcpy(expected, &data[i], chunk_len);
 
         if ((*(__IO uint32_t *)(dest_addr + i)      != expected[0]) ||
             (*(__IO uint32_t *)(dest_addr + i + 4U) != expected[1])) 

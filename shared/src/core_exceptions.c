@@ -26,16 +26,6 @@
 
 #include "stm32l476xx.h"
 
-extern uint32_t _sidata[];
-extern uint32_t _sdata[];
-extern uint32_t _edata[];
-extern uint32_t _sbss[];
-extern uint32_t _ebss[];
-
-extern void SystemInit(void);
-extern void __libc_init_array(void);
-extern int main(void);
-
 /**
  * @brief Reset exception handler (C runtime startup and entry to main).
  */
@@ -47,14 +37,17 @@ void Reset_Handler(void)
     /* 1. Initialize .data segment */
     while ((uintptr_t)dst < (uintptr_t)_edata)
     {
-        *dst++ = *src++;
+        *dst = *src;
+        dst++;
+        src++;
     }
 
     /* 2. Zero-initialize .bss segment */
     dst = _sbss;
     while ((uintptr_t)dst < (uintptr_t)_ebss)
     {
-        *dst++ = 0U;
+        *dst = 0U;
+        dst++;
     }
 
     /* 3. Initialize MCU system (FPU and VTOR) */

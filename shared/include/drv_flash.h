@@ -31,11 +31,11 @@
  */
 typedef enum
 {
-    FLASH_IF_OK = 0,     /**< Operation completed successfully */
-    FLASH_IF_ERR_ADDR,   /**< Invalid, unaligned, or out-of-bounds address/length */
-    FLASH_IF_ERR_ERASE,  /**< Hardware error during Flash page erase */
-    FLASH_IF_ERR_WRITE,  /**< Hardware error during Flash double-word program */
-    FLASH_IF_ERR_VERIFY  /**< Post-write readback verification mismatch */
+    FLASH_IF_OK = 0,          /**< Operation completed successfully */
+    FLASH_IF_ERR_ADDR = 1,    /**< Invalid, unaligned, or out-of-bounds address/length */
+    FLASH_IF_ERR_ERASE = 2,   /**< Hardware error during Flash page erase */
+    FLASH_IF_ERR_WRITE = 3,   /**< Hardware error during Flash double-word program */
+    FLASH_IF_ERR_VERIFY = 4   /**< Post-write readback verification mismatch */
 } flash_if_status_t;
 
 /**

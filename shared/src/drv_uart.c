@@ -27,6 +27,18 @@
 
 #define UART_RX_RING_SIZE  512U
 #define UART_RX_RING_MASK  (UART_RX_RING_SIZE - 1U)
+#define UART_POLL_TIMEOUT  (100000U)
+
+static inline bool uart_wait_flag(uint32_t flag, uint32_t timeout)
+{
+    while (((USART2->ISR & flag) == 0U) && (timeout > 0U))
+    {
+        timeout--;
+        __NOP();
+    }
+
+    return ((USART2->ISR & flag) != 0U);
+}
 
 static volatile uint8_t  g_rx_buffer[UART_RX_RING_SIZE];
 static volatile uint16_t g_rx_head = 0U; 
@@ -80,10 +92,7 @@ void drv_uart_disable(void)
 {
     if ((USART2->CR1 & USART_CR1_UE) != 0U)
     {
-        while ((USART2->ISR & USART_ISR_TC) == 0U)
-        {
-            __NOP();
-        }
+        (void)uart_wait_flag(USART_ISR_TC, UART_POLL_TIMEOUT);
     }
 
     NVIC_DisableIRQ(USART2_IRQn);
@@ -102,11 +111,11 @@ void drv_uart_write(const uint8_t *data, size_t len)
 {
     if ((data != NULL) && (len > 0U))
     {
-        for (size_t i = 0U; i < len; ++i)
+        for (size_t i = 0U; i < len; i++)
         {
-            while ((USART2->ISR & USART_ISR_TXE) == 0U)
+            if (!uart_wait_flag(USART_ISR_TXE, UART_POLL_TIMEOUT))
             {
-                __NOP();
+                return;
             }
 
             USART2->TDR = data[i];
@@ -132,27 +141,29 @@ bool drv_uart_read(uint8_t *data, size_t len, uint32_t timeout_cycles)
     {
         ret = true;
 
-        for (size_t i = 0U; i < len; ++i)
+        for (size_t i = 0U; (i < len) && ret; i++)
         {
             uint32_t elapsed = 0U;
 
             while (g_rx_head == g_rx_tail)
             {
-                if ((timeout_cycles > 0U) && (++elapsed >= timeout_cycles))
+                if (timeout_cycles > 0U)
                 {
-                    ret = false;
-                    break;
+                    elapsed++;
+                    if (elapsed >= timeout_cycles)
+                    {
+                        ret = false;
+                        break;
+                    }
                 }
             }
 
-            if (!ret)
+            if (ret)
             {
-                break;
+                uint16_t tail = g_rx_tail;
+                data[i] = g_rx_buffer[tail];
+                g_rx_tail = (tail + 1U) & UART_RX_RING_MASK;
             }
-
-            uint16_t tail = g_rx_tail;
-            data[i] = g_rx_buffer[tail];
-            g_rx_tail = (tail + 1U) & UART_RX_RING_MASK;
         }
     }
 
