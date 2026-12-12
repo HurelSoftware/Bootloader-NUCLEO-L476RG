@@ -29,21 +29,58 @@
 #define UART_RX_RING_MASK  (UART_RX_RING_SIZE - 1U)
 #define UART_POLL_TIMEOUT  (100000U)
 
-static inline bool uart_wait_flag(uint32_t flag, uint32_t timeout)
+static volatile uint8_t  g_rx_buffer[UART_RX_RING_SIZE];
+static volatile uint16_t g_rx_head = 0U; 
+static volatile uint16_t g_rx_tail = 0U;
+static volatile bool     g_rx_overflow = false;
+
+/**
+ * @brief Poll USART2->ISR until the specified status flag is set or timeout expires.
+ *
+ * @param[in] flag    Bitmask of the USART2 status flag to wait for.
+ * @param[in] timeout Maximum number of polling iterations.
+ *
+ * @return bool true if the flag was set, false on timeout.
+ */
+static inline bool uart_wait_flag(uint32_t flag, const uint32_t timeout)
 {
-    while (((USART2->ISR & flag) == 0U) && (timeout > 0U))
+    uint32_t remaining = timeout;
+
+    while (((USART2->ISR & flag) == 0U) && (remaining > 0U))
     {
-        timeout--;
+        remaining--;
         __NOP();
     }
 
     return ((USART2->ISR & flag) != 0U);
 }
 
-static volatile uint8_t  g_rx_buffer[UART_RX_RING_SIZE];
-static volatile uint16_t g_rx_head = 0U; 
-static volatile uint16_t g_rx_tail = 0U;
-static volatile bool     g_rx_overflow = false;
+/**
+ * @brief Wait until at least one byte is available in the RX ring buffer or timeout expires.
+ *
+ * @param[in] timeout_cycles Maximum polling iterations (0 = wait indefinitely).
+ *
+ * @return bool true if a byte is ready to read, false on timeout.
+ */
+static inline bool uart_wait_rx_byte(const uint32_t timeout_cycles)
+{
+    uint32_t elapsed = 0U;
+    bool timed_out = false;
+
+    while ((g_rx_head == g_rx_tail) && (!timed_out))
+    {
+        if (timeout_cycles > 0U)
+        {
+            elapsed++;
+            if (elapsed >= timeout_cycles)
+            {
+                timed_out = true;
+            }
+        }
+    }
+
+    return (!timed_out);
+}
 
 /**
  * @brief Initialize GPIOA PA2/PA3 (AF7) and USART2 in 8N1 mode.
@@ -143,20 +180,7 @@ bool drv_uart_read(uint8_t *data, size_t len, uint32_t timeout_cycles)
 
         for (size_t i = 0U; (i < len) && ret; i++)
         {
-            uint32_t elapsed = 0U;
-
-            while (g_rx_head == g_rx_tail)
-            {
-                if (timeout_cycles > 0U)
-                {
-                    elapsed++;
-                    if (elapsed >= timeout_cycles)
-                    {
-                        ret = false;
-                        break;
-                    }
-                }
-            }
+            ret = uart_wait_rx_byte(timeout_cycles);
 
             if (ret)
             {
@@ -190,6 +214,7 @@ void USART2_IRQHandler(void)
         if (next_head != g_rx_tail)
         {
             g_rx_buffer[g_rx_head] = data;
+            __DMB();
             g_rx_head = next_head;
         }
         else

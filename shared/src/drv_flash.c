@@ -46,11 +46,20 @@
 #define FLASH_TIMEOUT_PROG_DW   (25000U)    /* ~2 ms at 80 MHz   */
 #define FLASH_TIMEOUT_ERASE     (1500000U)  /* ~100 ms at 80 MHz (Page or Mass) */
 
-static inline bool flash_wait_not_busy(uint32_t timeout)
+/**
+ * @brief Wait for the Flash busy flag (FLASH_SR_BSY) to clear within a timeout.
+ *
+ * @param[in] timeout Maximum number of polling iterations.
+ *
+ * @return bool true if the Flash controller is idle, false on timeout.
+ */
+static inline bool flash_wait_not_busy(const uint32_t timeout)
 {
-    while (((FLASH->SR & FLASH_SR_BSY) != 0U) && (timeout > 0U))
+    uint32_t remaining = timeout;
+    
+    while (((FLASH->SR & FLASH_SR_BSY) != 0U) && (remaining > 0U))
     {
-        timeout--;
+        remaining--;
         __NOP();
     }
 
@@ -279,7 +288,7 @@ flash_if_status_t flash_if_write(uint32_t dest_addr, const uint8_t *data, uint32
     flash_if_status_t status = FLASH_IF_OK;
     uint32_t offset = 0U;
 
-    while (offset < length) 
+    while ((offset < length) && (status == FLASH_IF_OK))
     {
         uint32_t words[2] = { 0xFFFFFFFFU, 0xFFFFFFFFU };
         uint32_t remaining = length - offset;
@@ -294,18 +303,17 @@ flash_if_status_t flash_if_write(uint32_t dest_addr, const uint8_t *data, uint32
         if (!flash_wait_not_busy(FLASH_TIMEOUT_PROG_DW))
         {
             status = FLASH_IF_ERR_WRITE;
-            break;
         }
-
-        if ((FLASH->SR & FLASH_SR_ALL_ERRORS) != 0U) 
+        else if ((FLASH->SR & FLASH_SR_ALL_ERRORS) != 0U)
         {
             FLASH->SR = FLASH_SR_ALL_ERRORS;
             status = FLASH_IF_ERR_WRITE;
-            break;
         }
-
-        FLASH->SR = FLASH_SR_EOP;
-        offset += 8U;
+        else
+        {
+            FLASH->SR = FLASH_SR_EOP;
+            offset += 8U;
+        }
     }
 
     /* Disable programming mode and re-lock */

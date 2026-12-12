@@ -28,14 +28,26 @@
 
 #define CLK_POLL_TIMEOUT (100000U)
 
+/**
+ * @brief Poll a hardware register until masked bits match an expected value or timeout expires.
+ *
+ * @param[in] reg      Pointer to the memory-mapped register to poll.
+ * @param[in] mask     Bitmask applied to the register value.
+ * @param[in] expected Expected masked value.
+ * @param[in] timeout  Maximum number of polling iterations.
+ *
+ * @return bool true if the expected register state was reached, false on timeout.
+ */
 static inline bool clk_wait_flag(volatile const uint32_t *reg,
-                          uint32_t mask,
-                          uint32_t expected,
-                          uint32_t timeout)
+                                 uint32_t mask,
+                                 uint32_t expected,
+                                 const uint32_t timeout)
 {
-    while (((*reg & mask) != expected) && (timeout > 0U))
+    uint32_t remaining = timeout;
+
+    while (((*reg & mask) != expected) && (remaining > 0U))
     {
-        timeout--;
+        remaining--;
     }
 
     return ((*reg & mask) == expected);
