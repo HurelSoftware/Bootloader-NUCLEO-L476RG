@@ -43,7 +43,8 @@
                                  FLASH_SR_MISERR | FLASH_SR_FASTERR | FLASH_SR_RDERR  | \
                                  FLASH_SR_OPTVERR)
 
-#define FLASH_BSY_TIMEOUT       (4000000U)
+#define FLASH_TIMEOUT_PROG_DW   (25000U)    /* ~2 ms at 80 MHz   */
+#define FLASH_TIMEOUT_ERASE     (1500000U)  /* ~100 ms at 80 MHz (Page or Mass) */
 
 static inline bool flash_wait_not_busy(uint32_t timeout)
 {
@@ -63,7 +64,7 @@ static inline bool flash_wait_not_busy(uint32_t timeout)
  */
 static inline bool flash_unlock(void)
 {
-    if (!flash_wait_not_busy(FLASH_BSY_TIMEOUT))
+    if (!flash_wait_not_busy(FLASH_TIMEOUT_PROG_DW))
     {
         return false;
     }
@@ -137,7 +138,7 @@ static inline void flash_flush_caches(void)
  */
 static flash_if_status_t erase_single_page(uint32_t bank_bit, uint32_t page_num)
 {
-    if (!flash_wait_not_busy(FLASH_BSY_TIMEOUT))
+    if (!flash_wait_not_busy(FLASH_TIMEOUT_ERASE))
     {
         return FLASH_IF_ERR_ERASE;
     }
@@ -154,7 +155,7 @@ static flash_if_status_t erase_single_page(uint32_t bank_bit, uint32_t page_num)
     FLASH->CR |= FLASH_CR_STRT;
 
     /* Wait for completion */
-    bool ready = flash_wait_not_busy(FLASH_BSY_TIMEOUT);
+    bool ready = flash_wait_not_busy(FLASH_TIMEOUT_ERASE);
 
     /* Clean control bits */
     FLASH->CR &= ~(FLASH_CR_PER | FLASH_CR_BKER | FLASH_CR_PNB);
@@ -263,7 +264,7 @@ flash_if_status_t flash_if_write(uint32_t dest_addr, const uint8_t *data, uint32
         return FLASH_IF_ERR_WRITE;
     }
 
-    if (!flash_wait_not_busy(FLASH_BSY_TIMEOUT))
+    if (!flash_wait_not_busy(FLASH_TIMEOUT_PROG_DW))
     {
         flash_lock();
         return FLASH_IF_ERR_WRITE;
@@ -290,7 +291,7 @@ flash_if_status_t flash_if_write(uint32_t dest_addr, const uint8_t *data, uint32
         *(__IO uint32_t *)(dest_addr + offset)      = words[0];
         *(__IO uint32_t *)(dest_addr + offset + 4U) = words[1];
 
-        if (!flash_wait_not_busy(FLASH_BSY_TIMEOUT))
+        if (!flash_wait_not_busy(FLASH_TIMEOUT_PROG_DW))
         {
             status = FLASH_IF_ERR_WRITE;
             break;
