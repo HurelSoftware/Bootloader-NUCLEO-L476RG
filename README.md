@@ -22,6 +22,10 @@ The project is written in C11 directly on top of CMSIS (without STM32 HAL/LL) an
 | Bootloader | `0x08000000` | 32 KB (16 × 2 KB pages) |
 | Application | `0x08008000` | 992 KB |
 
+## Documentation
+
+- [Boot Sequence & Application Handoff](docs/boot_sequence.md) — Mermaid sequence diagram and handoff register state from reset through `TIM6` timeout, teardown, `VTOR` relocation, and `jump_stub.s`.
+
 ## Prerequisites
 
 - **CMake** >= 3.20
