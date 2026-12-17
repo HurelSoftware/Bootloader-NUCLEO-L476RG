@@ -15,12 +15,15 @@ The project is written in C11 directly on top of CMSIS (without STM32 HAL/LL) an
 - **`shared/`**: Shared bare-metal drivers (`drv_common`) for system clock (80 MHz PLL + deinit), internal Flash erase/program, UART (`USART2`), hardware CRC-32, PWM (`TIM2_CH1`), timer (`TIM6`), core exception handlers, and the single-source-of-truth memory map (`shared/include/memory_map.h`).
 - **`linker/`**: Preprocessed GNU linker script templates (`.ld.S`) derived from `memory_map.h`.
 
-## Flash Memory Layout
+## Flash Memory Layout (Dual-Bank `BFB2` Ping-Pong)
 
-| Region | Start Address | Size |
-| --- | --- | --- |
-| Bootloader | `0x08000000` | 32 KB (16 × 2 KB pages) |
-| Application | `0x08008000` | 992 KB |
+Both 512 KB Flash banks share an identical layout. The active bank is hardware-mapped to `0x08000000` and the inactive bank to `0x08080000`:
+
+| Region | Active Bank | Inactive Bank (Staging) | Size |
+| --- | --- | --- | --- |
+| Bootloader | `0x08000000` – `0x08007FFF` | `0x08080000` – `0x08087FFF` | 32 KB (16 × 2 KB pages) |
+| Metadata | `0x08008000` – `0x080087FF` | `0x08088000` – `0x080887FF` | 2 KB (1 × 2 KB page) |
+| Application | `0x08008800` – `0x0807FFFF` | `0x08088800` – `0x080FFFFF` | 478 KB (239 × 2 KB pages) |
 
 ## Documentation
 

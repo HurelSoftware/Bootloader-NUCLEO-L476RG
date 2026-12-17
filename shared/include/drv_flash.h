@@ -24,6 +24,7 @@
 #ifndef DRV_FLASH_H
 #define DRV_FLASH_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 /**
@@ -35,7 +36,8 @@ typedef enum
     FLASH_IF_ERR_ADDR = 1,    /**< Invalid, unaligned, or out-of-bounds address/length */
     FLASH_IF_ERR_ERASE = 2,   /**< Hardware error during Flash page erase */
     FLASH_IF_ERR_WRITE = 3,   /**< Hardware error during Flash double-word program */
-    FLASH_IF_ERR_VERIFY = 4   /**< Post-write readback verification mismatch */
+    FLASH_IF_ERR_VERIFY = 4,  /**< Post-write readback verification mismatch */
+    FLASH_IF_ERR_OPT = 5      /**< Hardware error during Option Byte programming */
 } flash_if_status_t;
 
 /**
@@ -70,5 +72,39 @@ flash_if_status_t flash_if_erase_range(uint32_t start_addr, uint32_t size_bytes)
  * @retval FLASH_IF_ERR_VERIFY Post-write readback verification failed.
  */
 flash_if_status_t flash_if_write(uint32_t dest_addr, const uint8_t *data, uint32_t length);
+
+/**
+ * @brief Check whether physical Flash Bank 2 is currently mapped to 0x08000000.
+ *
+ * Reads @c SYSCFG->MEMRMP (FB_MODE) rather than @c FLASH->OPTR (BFB2) so the
+ * result reflects the actual active bank even if the ST ROM bootloader fell
+ * back to Bank 1.
+ *
+ * @return bool true if physical Bank 2 is active at 0x08000000, false if Bank 1 is active.
+ */
+bool flash_if_is_bank2_active(void);
+
+/**
+ * @brief Ensure the inactive Flash bank contains an identical copy of the active bootloader.
+ *
+ * Compares @c FLASH_BOOTLOADER_START against @c FLASH_INACTIVE_BOOTLOADER_START.
+ * If they differ, erases and clones the active bootloader region into the
+ * inactive bank with post-write readback verification.
+ *
+ * @return flash_if_status_t FLASH_IF_OK if synchronized, or an erase/write/verify error.
+ */
+flash_if_status_t flash_if_sync_bootloader_to_inactive_bank(void);
+
+/**
+ * @brief Toggle the BFB2 Option Byte to swap active Flash banks and trigger a hardware reset.
+ *
+ * Read-modify-writes only @c FLASH_OPTR_BFB2 (to the opposite of @c FB_MODE),
+ * preserving @c RDP, @c DUALBANK, and all other option bits, then sets
+ * @c FLASH_CR_OBL_LAUNCH to reload option bytes and reset the MCU.
+ *
+ * @return flash_if_status_t Does not return on success (MCU resets); returns
+ *         FLASH_IF_ERR_OPT if Option Byte unlock or programming fails.
+ */
+flash_if_status_t flash_if_swap_banks(void);
 
 #endif /* DRV_FLASH_H */

@@ -32,11 +32,13 @@
 
 #define FLASH_KEY1              (0x45670123U)
 #define FLASH_KEY2              (0xCDEF89ABU)
+#define FLASH_OPTKEY1           (0x08192A3BU)
+#define FLASH_OPTKEY2           (0x4C5D6E7FU)
 
-#define FLASH_BANK1_START_ADDR  (0x08000000U)
-#define FLASH_BANK1_END_ADDR    (0x0807FFFFU)
-#define FLASH_BANK2_START_ADDR  (0x08080000U)
-#define FLASH_BANK2_END_ADDR    (0x080FFFFFU)
+#define FLASH_BANK1_START_ADDR  FLASH_ACTIVE_BANK_START
+#define FLASH_BANK1_END_ADDR    FLASH_ACTIVE_BANK_END
+#define FLASH_BANK2_START_ADDR  FLASH_INACTIVE_BANK_START
+#define FLASH_BANK2_END_ADDR    FLASH_INACTIVE_BANK_END
 
 #define FLASH_SR_ALL_ERRORS     (FLASH_SR_OPERR  | FLASH_SR_PROGERR | FLASH_SR_WRPERR | \
                                  FLASH_SR_PGAERR | FLASH_SR_SIZERR  | FLASH_SR_PGSERR | \
@@ -211,21 +213,16 @@ flash_if_status_t flash_if_erase_range(uint32_t start_addr, uint32_t size_bytes)
         return FLASH_IF_ERR_ERASE;
     }
 
+    bool bank2_active = flash_if_is_bank2_active();
+
     for (uint32_t i = 0U; i < num_pages; i++) 
     {
-        uint32_t bank_bit;
-        uint32_t page_num;
-
-        if (current_addr <= FLASH_BANK1_END_ADDR) 
-        {
-            bank_bit = 0U;
-            page_num = (current_addr - FLASH_BASE) / FLASH_PAGE_SIZE_BYTES;
-        } 
-        else 
-        {
-            bank_bit = FLASH_CR_BKER;
-            page_num = (current_addr - (FLASH_BANK1_END_ADDR + 1U)) / FLASH_PAGE_SIZE_BYTES;
-        }
+        bool addr_in_upper_half = (current_addr > FLASH_BANK1_END_ADDR);
+        bool use_physical_bank2 = (addr_in_upper_half != bank2_active);
+        uint32_t bank_bit = use_physical_bank2 ? FLASH_CR_BKER : 0U;
+        uint32_t page_num = addr_in_upper_half
+                          ? ((current_addr - FLASH_BANK2_START_ADDR) / FLASH_PAGE_SIZE_BYTES)
+                          : ((current_addr - FLASH_BANK1_START_ADDR) / FLASH_PAGE_SIZE_BYTES);
 
         if (erase_single_page(bank_bit, page_num) != FLASH_IF_OK) 
         {
@@ -343,4 +340,115 @@ flash_if_status_t flash_if_write(uint32_t dest_addr, const uint8_t *data, uint32
     }
 
     return FLASH_IF_OK;
+}
+
+/**
+ * @brief Check whether physical Flash Bank 2 is currently mapped to 0x08000000.
+ *
+ * @return bool true if physical Bank 2 is active, false if physical Bank 1 is active.
+ */
+bool flash_if_is_bank2_active(void)
+{
+    RCC->APB2ENR |= RCC_APB2ENR_SYSCFGEN;
+    (void)RCC->APB2ENR;
+
+    return ((SYSCFG->MEMRMP & SYSCFG_MEMRMP_FB_MODE) != 0U);
+}
+
+/**
+ * @brief Ensure the inactive Flash bank contains an identical copy of the active bootloader.
+ *
+ * @return flash_if_status_t FLASH_IF_OK if synchronized, or an erase/write/verify error.
+ */
+flash_if_status_t flash_if_sync_bootloader_to_inactive_bank(void)
+{
+    const uint8_t *active_bl   = (const uint8_t *)FLASH_BOOTLOADER_START;
+    const uint8_t *inactive_bl = (const uint8_t *)FLASH_INACTIVE_BOOTLOADER_START;
+
+    if (memcmp(active_bl, inactive_bl, FLASH_BOOTLOADER_SIZE) == 0)
+    {
+        return FLASH_IF_OK;
+    }
+
+    flash_if_status_t status = flash_if_erase_range(FLASH_INACTIVE_BOOTLOADER_START,
+                                                    FLASH_BOOTLOADER_SIZE);
+    if (status != FLASH_IF_OK)
+    {
+        return status;
+    }
+
+    return flash_if_write(FLASH_INACTIVE_BOOTLOADER_START,
+                          active_bl,
+                          FLASH_BOOTLOADER_SIZE);
+}
+
+/**
+ * @brief Toggle the BFB2 Option Byte to swap active Flash banks and trigger a hardware reset.
+ *
+ * @return flash_if_status_t Does not return on success; FLASH_IF_ERR_OPT on failure.
+ */
+flash_if_status_t flash_if_swap_banks(void)
+{
+    bool bank2_active = flash_if_is_bank2_active();
+
+    if (!flash_unlock())
+    {
+        return FLASH_IF_ERR_OPT;
+    }
+
+    if ((FLASH->CR & FLASH_CR_OPTLOCK) != 0U)
+    {
+        FLASH->OPTKEYR = FLASH_OPTKEY1;
+        FLASH->OPTKEYR = FLASH_OPTKEY2;
+    }
+
+    if ((FLASH->CR & FLASH_CR_OPTLOCK) != 0U)
+    {
+        flash_lock();
+        return FLASH_IF_ERR_OPT;
+    }
+
+    if (!flash_wait_not_busy(FLASH_TIMEOUT_ERASE))
+    {
+        FLASH->CR |= FLASH_CR_OPTLOCK;
+        flash_lock();
+        return FLASH_IF_ERR_OPT;
+    }
+
+    FLASH->SR = FLASH_SR_ALL_ERRORS | FLASH_SR_EOP;
+
+    /* Read-modify-write only FLASH_OPTR_BFB2 to preserve RDP, DUALBANK, etc. */
+    uint32_t optr = FLASH->OPTR;
+    if (bank2_active)
+    {
+        optr &= ~FLASH_OPTR_BFB2;
+    }
+    else
+    {
+        optr |= FLASH_OPTR_BFB2;
+    }
+    FLASH->OPTR = optr;
+
+    /* Commit Option Bytes to Flash */
+    FLASH->CR |= FLASH_CR_OPTSTRT;
+
+    bool ready = flash_wait_not_busy(FLASH_TIMEOUT_ERASE);
+    if (!ready || ((FLASH->SR & FLASH_SR_ALL_ERRORS) != 0U))
+    {
+        FLASH->SR = FLASH_SR_ALL_ERRORS;
+        FLASH->CR |= FLASH_CR_OPTLOCK;
+        flash_lock();
+        return FLASH_IF_ERR_OPT;
+    }
+
+    FLASH->SR = FLASH_SR_EOP;
+
+    /* Reload Option Bytes (forces immediate hardware reset) */
+    FLASH->CR |= FLASH_CR_OBL_LAUNCH;
+    __DSB();
+
+    /* Should not be reached after OBL_LAUNCH */
+    FLASH->CR |= FLASH_CR_OPTLOCK;
+    flash_lock();
+    return FLASH_IF_ERR_OPT;
 }

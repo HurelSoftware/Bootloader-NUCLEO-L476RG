@@ -34,6 +34,7 @@
 static volatile bool jump_flag = false;
 
 static void bootloader_jump_to_app(void);
+static bool is_valid_app_vector_table(uint32_t app_msp, uint32_t app_reset);
 static void timer_callback(void);
 
 /**
@@ -44,6 +45,11 @@ static void timer_callback(void);
 int main(void)
 {
     SystemInit();
+    /* Ensure VTOR points to active bank Flash (required when ST ROM boots BFB2 = 1) */
+    SCB->VTOR = FLASH_BOOTLOADER_START;
+    __DSB();
+    __ISB();
+
     drv_clk_init();
 
     drv_pwm_init(1U, 100U);
@@ -68,6 +74,20 @@ static void timer_callback(void)
     jump_flag = true;
 }
 
+static bool is_valid_app_vector_table(uint32_t app_msp, uint32_t app_reset)
+{
+    const bool msp_in_sram1 = (app_msp >= SRAM1_BASE_ADDR) &&
+                              (app_msp <= (SRAM1_BASE_ADDR + SRAM1_SIZE_BYTES));
+    const bool msp_in_sram2 = (app_msp >= SRAM2_BASE_ADDR) &&
+                              (app_msp <= (SRAM2_BASE_ADDR + SRAM2_SIZE_BYTES));
+    const bool msp_valid    = (msp_in_sram1 || msp_in_sram2) && ((app_msp & 0x7U) == 0U);
+    const bool reset_valid  = (app_reset >= FLASH_APP_START) &&
+                              (app_reset <= FLASH_APP_END) &&
+                              ((app_reset & 0x1U) != 0U);
+
+    return (msp_valid && reset_valid);
+}
+
 static void bootloader_jump_to_app(void)
 {
     const volatile uint32_t *const vector_table = (const volatile uint32_t *)FLASH_APP_START;
@@ -75,7 +95,7 @@ static void bootloader_jump_to_app(void)
     const uint32_t app_msp = vector_table[0];
     const uint32_t app_reset = vector_table[1];
 
-    if((app_msp != 0xFFFFFFFF) && (app_reset != 0xFFFFFFFF))
+    if (is_valid_app_vector_table(app_msp, app_reset))
     {
         drv_timer_disable();
         drv_pwm_disable();
@@ -93,10 +113,11 @@ static void bootloader_jump_to_app(void)
 
         __DSB();
 
-        /* 3. Reset SysTick timer */
+        /* 3. Reset SysTick timer and clear pending SysTick exception */
         SysTick->CTRL = 0U;
         SysTick->LOAD = 0U;
         SysTick->VAL  = 0U;
+        SCB->ICSR     = SCB_ICSR_PENDSTCLR_Msk;
 
         /* 4. Update VTOR register */
         SCB->VTOR = FLASH_APP_START;
